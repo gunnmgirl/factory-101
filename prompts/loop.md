@@ -1,0 +1,1 @@
+Now lets create a loop in the code (this is not a loop skill) that will take tasks.json and spawn a Claude Code process which uses dev task skill for the tasks. Make sure to update the status. Also make sure to factor in the dependencies and do not pick next task until the last one is done. Make sure to write unit tests for the loop.

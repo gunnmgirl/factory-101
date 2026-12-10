@@ -1,0 +1,2 @@
+Lets add plan skill for our software factory. It's going to kick start a conversation with questions on what engineer wants to build. The goal is to design a feature and break it down into tasks. The tasks should have the following schema: title, description, acceptance criteria and dependencies on other tasks. We want to store the result in a local tasks.json file that gets appended after the engineer approves the plan.
+We also want this to be in the skills directory.
