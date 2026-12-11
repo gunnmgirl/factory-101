@@ -1,19 +1,41 @@
 ---
 name: factory-plan
-description: Use when an engineer wants to plan a feature before building it, says "plan this", "let's plan", "break this down into tasks", or describes something they want to build without a task breakdown yet. Interviews the engineer, designs the feature with them, and appends the approved tasks to tasks.json.
+description: Use when an engineer wants to plan a feature before building it, says "plan this", "let's plan", "break this down into tasks", or describes something they want to build without a task breakdown yet. Reads the code, writes a design for the engineer to approve, and appends the resulting tasks to tasks.json.
 ---
 
 # Factory plan
 
-Turn what an engineer wants to build into a designed feature and a set of tasks that the rest of the factory can pick up one at a time. The output is a list of tasks appended to `tasks.json` in the root of the repository the engineer is working in.
+Turn an engineer's brief into tasks that the rest of the factory can pick up one at a time. The input is the brief: what the engineer wants to build, in whatever detail they give it. The output is a list of tasks appended to `tasks.json` in the root of the repository the engineer is working in, and a design file that those tasks point to.
 
-Planning is a conversation. The engineer knows the goal and the constraints that are not in the code; you know what the code looks like today. Nothing is written to `tasks.json` until the engineer has approved the plan.
+Planning has four stages: look, design, approve, slice. The engineer approves once, and what they approve is the written design. The tasks follow from the design, so they are written to `tasks.json` without a second approval.
 
-## 1. Understand what they want to build
+The engineer knows the goal and the constraints that are not in the code. You know what the code looks like today. The design is where the two meet, which is why nothing is saved and no task is drafted until the engineer has said yes to it.
 
-Start by asking the engineer what they want to build, unless they have already said. Then read the parts of the codebase the feature touches before asking anything else, so that you do not ask questions the code already answers.
+## 1. Look
 
-Ask questions until you could explain the feature to another engineer without guessing. Ask one or two at a time, and offer concrete options where you can, because a question with options is quicker to answer than an open one. The things you usually need to know are:
+Find out what is already planned, what the engineer means and what the code looks like, before you propose anything. If the engineer has not said what they want to build, ask.
+
+### Read tasks.json
+
+When `tasks.json` exists in the repository root, read it first. A task is open when its status is anything but `done`.
+
+- Do not plan work that an open task already covers. If the brief overlaps an open task, tell the engineer which one and plan only the rest.
+- A new task may depend on an open task from an earlier plan. Note the ones this feature builds on, so that you can name them as dependencies when you slice.
+
+### Read the code
+
+Read each layer the feature touches before you ask the engineer anything, so that you do not ask what the code already answers. The layers are usually some of: interface, logic, data, configuration and CI, tests.
+
+From what you read, make two lists:
+
+- **Reuse**: the existing code the feature will build on.
+- **New**: what does not exist yet and has to be written.
+
+Name only files and functions that you have checked exist. A design that names something from memory or by guess sends every task after it to the wrong place.
+
+### Ask about the gaps
+
+Ask the engineer about what the brief and the code leave open. Ask one or two questions at a time and give options to choose from, because a question with options is quicker to answer than an open one. The things you usually need to know are:
 
 - The problem being solved and who has it.
 - What done looks like: the behaviour someone can observe when the feature works.
@@ -21,17 +43,75 @@ Ask questions until you could explain the feature to another engineer without gu
 - Constraints: existing code that must be reused or left alone, interfaces that must stay compatible, deadlines, performance or security requirements.
 - Edge cases and failure behaviour where the answer is not obvious.
 
-Stop asking when further answers would no longer change the design. If the engineer says "you decide", decide, and say what you chose.
+Stop asking when further answers would no longer change the design. Everything you decide without asking is an assumption: write it down as you go, because it goes into the design where the engineer can correct it. That includes what you decide when the engineer says "you decide".
 
-## 2. Design the feature
+### Flag complexity
 
-Propose a design in the conversation: the approach, the parts of the system that change, the data and interfaces involved, and any decision where you chose between real alternatives, with the reason for the choice. Keep it as short as the feature allows.
+Before you design, tell the engineer about any complexity that could change the plan. A change that sounds small but touches a module many others share is the usual case. Others are a data format that existing files already use, or behaviour that the tests pin down in many places. Say what you found and what it means for the size of the work, so that the engineer can narrow the brief before you design the wrong thing.
 
-Ask the engineer whether the design is right, and revise it until they agree. Do not break the work into tasks before then, because a task list built on a design the engineer rejects is wasted.
+## 2. Design
 
-## 3. Break the design into tasks
+Write the design as a short document in the conversation. It has an assumptions list and four sections:
 
-Each task is one unit of work that someone with no access to this conversation can pick up, complete and verify. That reader has only the task and the repository, so the task has to carry everything else they need.
+```markdown
+# <Feature name>
+
+## Assumptions
+
+- <Each thing you decided without asking the engineer.>
+
+## Approach
+
+<What we will do.>
+
+Reuse:
+- <Existing file or function, and what it is used for.>
+
+New:
+- <What has to be written, and where it goes.>
+
+## Rejected
+
+- <An option we did not choose, and why.>
+
+## Risks
+
+- <What could go wrong, and what limits the damage.>
+
+## Breaking
+
+- <Interface that changes>
+  - `<file>:<line>`: <the consumer and how it uses the interface>
+```
+
+Keep each section as short as the feature allows. Write "None" under a heading that has nothing to list, so that the engineer can see you checked.
+
+### The Breaking section
+
+This section says who depends on what the change alters. Fill it in by searching, not from memory:
+
+1. Find every interface the change alters: exported functions, command-line options, file formats, endpoints, configuration, names.
+2. For each one, search for its consumers in code, tests, CI workflows, scripts, scheduled jobs and docs.
+3. List each hit with its file and line.
+
+Each hit must later be covered by an acceptance criterion that would fail if that consumer broke. You write those criteria when you slice, so keep the list exact.
+
+## 3. Approve
+
+Show the engineer the design and ask whether they approve it.
+
+- Only a clear yes counts. A question, a "looks fine but" or silence does not.
+- If the engineer corrects an assumption or rejects the approach, revise the design and show it again. Repeat until they approve.
+- Draft no task before approval, because a task list built on a design the engineer rejects is wasted.
+
+On approval, save the design to `designs/<feature-slug>.md` in the repository root, where the slug is the feature name in lower case with hyphens, such as `designs/login-rate-limiting.md`. Create the `designs/` directory if it does not exist.
+
+- Do not overwrite an existing file. If the name is taken, choose another, such as `designs/login-rate-limiting-2.md`.
+- Do not stage or commit the file. Like `tasks.json` it is local working state.
+
+## 4. Slice
+
+Split the approved design into tasks. Each task is one unit of work that someone with no access to this conversation can pick up, complete and verify. That reader has only the task, the design file and the repository.
 
 Every task has these fields:
 
@@ -43,26 +123,41 @@ Every task has these fields:
 | `acceptance_criteria` | array of strings | Conditions that can each be checked as true or false. Describe observable behaviour, not implementation steps: "A sixth login attempt within one minute returns 429", not "Add a counter". |
 | `dependencies` | array of strings | The `id`s of tasks that must be finished before this one can start. Empty when there are none. |
 | `status` | string | Where the task is in its life. Always `"todo"` for a task you create. `factory-dev-task` moves it to `in_progress`, `in_review` and `done` later. |
+| `design` | string | Path of the saved design file, relative to the repository root, such as `designs/login-rate-limiting.md`. Set it on every task of the plan, with the same value. |
+| `tests` | object | Optional. `{ "adds": [...], "retires": [...] }`. `adds` describes in words the tests the task is expected to add. `retires` describes in words the existing tests the task removes. Leave out a list that is empty, and leave out the field when both are. |
+| `human` | boolean | Optional. `true` only when the task needs a person. Leave it out of every other task. |
 
 When you split the work:
 
 - Make each task small enough to finish and review in one sitting, and large enough to leave the codebase working when it is done.
 - Record a dependency only where one task truly cannot start before another finishes. Unnecessary dependencies stop tasks from being worked on in parallel.
-- A dependency may point to a task already in `tasks.json` as well as to one in this plan.
+- A dependency may point to an open task already in `tasks.json` as well as to one in this plan.
 - The dependencies must not form a cycle.
 - Together, the tasks' acceptance criteria should cover everything the engineer said done looks like. If something is not covered, a task is missing.
+- Every hit in the design's Breaking section is covered by an acceptance criterion, in the task that makes the change, that would fail if that consumer broke.
+- `factory-dev-task` deletes an existing test only when the task's `tests.retires` names it. If a task makes an existing test wrong, name that test in `retires`, or the agent doing the task will stop.
 
-## 4. Get approval
+### Replacing something existing
 
-Show the engineer the full task list in a readable form, in the order the tasks would be worked on: for each task its id, title, description, acceptance criteria and dependencies. Leave the status out, since it is the same for every new task. Then ask whether they approve it.
+Where the design replaces something that exists, order the tasks in three steps, each depending on the one before:
 
-If they ask for changes, make them and show the updated list again. Only a clear yes to the task list counts as approval. Agreement with the design in step 2 does not.
+1. **Add** the new thing beside the old one.
+2. **Migrate** the users of the old thing to the new one.
+3. **Remove** the old thing.
 
-## 5. Append to tasks.json
+Each task merges on its own, so the repository has to work after every merge. Removing the old thing in the same task that adds the new one breaks every user that has not moved yet.
 
-After approval, add the tasks to `tasks.json` in the repository root.
+### Work only a person can do
 
-- If the file does not exist, create it with the approved tasks as a JSON array.
+Check each task for work an agent cannot do, such as creating a secret or changing production data. Make that work its own task with `human: true`, and write its description as the list of steps the person takes. Tasks that need the result depend on it.
+
+The factory loop skips such a task and waits for a person to set its status to `done` in `tasks.json`.
+
+### Append to tasks.json
+
+Add the tasks to `tasks.json` in the repository root. Do not ask for a second approval: the engineer approved the design, and the tasks are that design in pieces.
+
+- If the file does not exist, create it with the new tasks as a JSON array.
 - If it exists, read it first and add the new tasks to the end of the array. Leave the existing tasks exactly as they are, including their status.
 - If it exists but is not a JSON array of tasks, stop and tell the engineer. Do not overwrite it.
 
@@ -72,28 +167,63 @@ The file is a single JSON array, indented with two spaces:
 [
   {
     "id": "T1",
+    "title": "Create the Redis instance for login attempt counts",
+    "description": "The rate limiter needs a Redis instance in production, and only a person with access to the cloud console can create one. Steps: 1. Create a Redis instance in the production project. 2. Store its URL in the secret manager as REDIS_URL. 3. Set this task's status to done in tasks.json.",
+    "acceptance_criteria": [
+      "The production secret manager has a REDIS_URL secret that points to a running Redis instance"
+    ],
+    "dependencies": [],
+    "status": "todo",
+    "design": "designs/login-rate-limiting.md",
+    "human": true
+  },
+  {
+    "id": "T2",
     "title": "Add rate limiting to the login endpoint",
-    "description": "Limit login attempts per account so that passwords cannot be guessed by brute force. Add the check in the login handler in src/auth/login.ts, before the password comparison, and count attempts in the existing Redis client.",
+    "description": "Limit login attempts per account so that passwords cannot be guessed by brute force. Add the check in the login handler in src/auth/login.ts, before the password comparison, and count attempts in Redis using the REDIS_URL secret.",
     "acceptance_criteria": [
       "A sixth login attempt for the same account within one minute returns 429",
       "The attempt count resets one minute after the first attempt",
       "Attempts for one account do not affect another account"
     ],
-    "dependencies": [],
-    "status": "todo"
+    "dependencies": ["T1"],
+    "status": "todo",
+    "design": "designs/login-rate-limiting.md",
+    "tests": {
+      "adds": [
+        "The sixth attempt for one account within a minute is rejected with 429",
+        "Attempts are allowed again one minute after the first attempt",
+        "Attempts for one account do not count against another"
+      ],
+      "retires": [
+        "The login test that expects unlimited attempts to be allowed"
+      ]
+    }
   },
   {
-    "id": "T2",
+    "id": "T3",
     "title": "Show a lockout message on the login form",
     "description": "When the login endpoint returns 429, the login form in src/ui/LoginForm.tsx tells the user how long to wait, in place of the generic error.",
     "acceptance_criteria": [
       "A 429 response shows a message that says when the user can try again",
       "Other error responses still show the existing error message"
     ],
-    "dependencies": ["T1"],
-    "status": "todo"
+    "dependencies": ["T2"],
+    "status": "todo",
+    "design": "designs/login-rate-limiting.md",
+    "tests": {
+      "adds": [
+        "The form shows the wait time when the endpoint returns 429"
+      ]
+    }
   }
 ]
 ```
 
-Before you finish, read the file back and check that it parses as JSON, that every `id` is unique, that every new task has the status `todo`, and that every entry in `dependencies` is the `id` of a task in the file. Then tell the engineer how many tasks were added and their ids.
+Before you finish, read the file back and check that it parses as JSON, that every `id` is unique, that every new task has the status `todo`, that every entry in `dependencies` is the `id` of a task in the file, and that every new task's `design` is the path of the design file you saved.
+
+Then tell the engineer what was added:
+
+- The id and title of each task, with its dependencies.
+- Which tasks are for a person.
+- The path of the design file.
