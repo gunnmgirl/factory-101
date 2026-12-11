@@ -59,6 +59,36 @@ describe('nextTask', () => {
   it('returns null when nothing is todo', () => {
     assert.equal(nextTask([task('T1', { status: 'done' })]), null);
   });
+
+  it('returns null when the only todo task is for a person', () => {
+    assert.equal(nextTask([task('T1', { human: true })]), null);
+  });
+
+  it('skips a todo task for a person and picks a later one that can run', () => {
+    const tasks = [
+      task('T1', { status: 'done' }),
+      task('T2', { human: true }),
+      task('T3', { dependencies: ['T1'] }),
+    ];
+    assert.equal(nextTask(tasks).id, 'T3');
+  });
+
+  it('does not pick a task that depends on a todo task for a person', () => {
+    const tasks = [task('T1', { human: true }), task('T2', { dependencies: ['T1'] })];
+    assert.equal(nextTask(tasks), null);
+  });
+
+  it('picks a task that depends on a done task for a person', () => {
+    const tasks = [
+      task('T1', { human: true, status: 'done' }),
+      task('T2', { dependencies: ['T1'] }),
+    ];
+    assert.equal(nextTask(tasks).id, 'T2');
+  });
+
+  it('picks a task whose human field is false', () => {
+    assert.equal(nextTask([task('T1', { human: false })]).id, 'T1');
+  });
 });
 
 describe('runLoop', () => {
@@ -410,6 +440,117 @@ describe('runLoop', () => {
     assert.equal(logs.length, 2);
     assert.match(logs[0], /T1 \(waiting on T8\)/);
     assert.match(logs[1], /T1 \(waiting on T9\)/);
+  });
+
+  it('never runs a task for a person and leaves its status alone', async () => {
+    await write([
+      task('T1', { human: true }),
+      task('T2'),
+      task('T3', { dependencies: ['T1'] }),
+    ]);
+
+    const result = await run({ onIdle: stopOnCheck(3) });
+
+    assert.deepEqual(events, ['run T2', `check ${prUrl('T2')}`]);
+    assert.deepEqual(result, { ok: true, completed: ['T2'] });
+    assert.deepEqual(await statuses(), { T1: 'todo', T2: 'done', T3: 'todo' });
+  });
+
+  it('runs a dependent task once a person has set their task to done', async () => {
+    await write([task('T1', { human: true }), task('T2', { dependencies: ['T1'] })]);
+
+    const result = await run({
+      onIdle: async (check, stopRun) => {
+        if (check === 1) assert.deepEqual(events, []);
+        if (check === 2) {
+          const tasks = await read();
+          tasks[0].status = 'done';
+          await write(tasks);
+        }
+        if (check === 3) stopRun();
+      },
+    });
+
+    assert.deepEqual(events, ['run T2', `check ${prUrl('T2')}`]);
+    assert.deepEqual(result, { ok: true, completed: ['T2'] });
+    assert.deepEqual(await statuses(), { T1: 'done', T2: 'done' });
+  });
+
+  it('logs that it is waiting for a person, with the id and title of their task', async () => {
+    await write([
+      task('T1', { human: true, title: 'Create the deploy secret' }),
+      task('T2', { dependencies: ['T1'] }),
+    ]);
+
+    await run();
+
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /T1/);
+    assert.match(logs[0], /Create the deploy secret/);
+    assert.match(logs[0], /waiting for a person/i);
+    assert.match(logs[0], /status to done in tasks\.json/);
+    assert.match(logs[0], /T2 \(waiting on T1\)/);
+  });
+
+  it('does not say it is waiting for a person whose task has an unmet dependency', async () => {
+    await write([task('T1', { human: true, dependencies: ['T9'] })]);
+
+    await run();
+
+    assert.equal(logs.length, 1);
+    assert.doesNotMatch(logs[0], /person/i);
+    assert.match(logs[0], /T1 \(waiting on T9\)/);
+  });
+
+  it('logs once that it is waiting for a person across several checks', async () => {
+    await write([task('T1', { human: true })]);
+
+    await run({ onIdle: stopOnCheck(4) });
+
+    assert.equal(waits.length, 4);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /waiting for a person/i);
+  });
+
+  it('keeps running when a person has marked their own task in_progress', async () => {
+    await write([task('T1', { human: true, status: 'in_progress' }), task('T2')]);
+
+    const result = await run();
+
+    assert.deepEqual(events, ['run T2', `check ${prUrl('T2')}`]);
+    assert.deepEqual(result, { ok: true, completed: ['T2'] });
+    assert.deepEqual(await statuses(), { T1: 'in_progress', T2: 'done' });
+  });
+
+  it('does not wait for a pull request on a task for a person that is in_review', async () => {
+    await write([task('T1', { human: true, status: 'in_review' }), task('T2')]);
+
+    const result = await run();
+
+    assert.deepEqual(events, ['run T2', `check ${prUrl('T2')}`]);
+    assert.deepEqual(result, { ok: true, completed: ['T2'] });
+    assert.deepEqual(await statuses(), { T1: 'in_review', T2: 'done' });
+  });
+
+  it('leaves the human, design and tests fields as they were when it changes a status', async () => {
+    const extras = {
+      design: 'designs/secrets.md',
+      tests: { adds: ['rotates the secret'], retires: ['uses the old secret'] },
+    };
+    const before = [
+      task('T1', { human: true, ...extras }),
+      task('T2', { human: false, ...extras }),
+      task('T3', extras),
+    ];
+    await write(before);
+
+    await run({ onIdle: stopOnCheck(2) });
+
+    assert.deepEqual(await read(), [
+      before[0],
+      { ...before[1], status: 'done', pr: prUrl('T2') },
+      { ...before[2], status: 'done', pr: prUrl('T3') },
+    ]);
   });
 
   it('waits 60 seconds between checks for new tasks by default', async () => {

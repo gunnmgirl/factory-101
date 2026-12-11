@@ -7,13 +7,50 @@ const unmetDependencies = (task, tasks) =>
     (id) => statusOf(tasks.find((t) => t.id === id) ?? {}) !== 'done',
   );
 
-/** The first todo task, in file order, whose dependencies are all done. */
+// Only a person can do a task marked `human: true`. The loop never starts
+// one or changes its status, but other tasks can still depend on it.
+const isHuman = (task) => task.human === true;
+
+/**
+ * The first todo task, in file order, whose dependencies are all done. Tasks
+ * for a person are never picked.
+ */
 export function nextTask(tasks) {
   return (
     tasks.find(
-      (task) => statusOf(task) === 'todo' && unmetDependencies(task, tasks).length === 0,
+      (task) =>
+        !isHuman(task) &&
+        statusOf(task) === 'todo' &&
+        unmetDependencies(task, tasks).length === 0,
     ) ?? null
   );
+}
+
+/** What to log when no task can be picked: who or what the loop waits on. */
+function waitingNoteFor(tasks) {
+  const todo = tasks.filter((task) => statusOf(task) === 'todo');
+  const forPerson = todo
+    .filter((task) => isHuman(task) && unmetDependencies(task, tasks).length === 0)
+    .map((task) => `${task.id} "${task.title}"`);
+  const blocked = todo
+    .filter((task) => unmetDependencies(task, tasks).length > 0)
+    .map((task) => `${task.id} (waiting on ${unmetDependencies(task, tasks).join(', ')})`);
+
+  if (forPerson.length === 0 && blocked.length === 0) {
+    return 'No tasks to run. Waiting for new ones.';
+  }
+  const parts = [];
+  if (forPerson.length > 0) {
+    parts.push(
+      `Waiting for a person to do ${forPerson.join(', ')}. ` +
+        `Set ${forPerson.length > 1 ? 'each status' : 'its status'} to done in tasks.json ` +
+        `when it is finished.`,
+    );
+  }
+  if (blocked.length > 0) {
+    parts.push(`No task can run until these are unblocked: ${blocked.join(', ')}. Waiting.`);
+  }
+  return parts.join(' ');
 }
 
 /** A missing file is an empty task list: no plan has been approved yet. */
@@ -82,8 +119,11 @@ export async function runLoop({
   while (true) {
     if (signal?.aborted) return aborted;
     const tasks = await readTasks(tasksPath);
+    // A person moves their own task through its statuses by hand, so those
+    // say nothing about an earlier run or a pull request to wait on.
+    const own = tasks.filter((task) => !isHuman(task));
 
-    const inProgress = tasks.find((task) => statusOf(task) === 'in_progress');
+    const inProgress = own.find((task) => statusOf(task) === 'in_progress');
     if (inProgress) {
       return stop(
         `${inProgress.id} is in_progress from an earlier run. ` +
@@ -91,7 +131,7 @@ export async function runLoop({
       );
     }
 
-    const inReview = tasks.find((task) => statusOf(task) === 'in_review');
+    const inReview = own.find((task) => statusOf(task) === 'in_review');
     if (inReview) {
       if (!inReview.pr) {
         return stop(`${inReview.id} is in_review but has no pull request recorded in pr.`);
@@ -114,13 +154,7 @@ export async function runLoop({
 
     const task = nextTask(tasks);
     if (!task) {
-      const blocked = tasks
-        .filter((t) => statusOf(t) === 'todo')
-        .map((t) => `${t.id} (waiting on ${unmetDependencies(t, tasks).join(', ')})`);
-      const note =
-        blocked.length > 0
-          ? `No task can run until these are unblocked: ${blocked.join(', ')}. Waiting.`
-          : 'No tasks to run. Waiting for new ones.';
+      const note = waitingNoteFor(tasks);
       if (note !== waitingNote) {
         log(note);
         waitingNote = note;
