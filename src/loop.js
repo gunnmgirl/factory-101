@@ -16,8 +16,16 @@ export function nextTask(tasks) {
   );
 }
 
+/** A missing file is an empty task list: no plan has been approved yet. */
 async function readTasks(tasksPath) {
-  const tasks = JSON.parse(await readFile(tasksPath, 'utf8'));
+  let content;
+  try {
+    content = await readFile(tasksPath, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  const tasks = JSON.parse(content);
   if (!Array.isArray(tasks)) {
     throw new Error(`${tasksPath} must contain a JSON array of tasks`);
   }
@@ -37,7 +45,9 @@ async function setStatus(tasksPath, id, status) {
 /**
  * Works through tasks.json one task at a time. A task is started only when
  * its dependencies are done, and the next one is not picked until the pull
- * request of the current one has merged.
+ * request of the current one has merged. When no task can be picked the loop
+ * keeps checking the file for new ones, so it returns only on an error or
+ * once `signal` is aborted.
  *
  * @param {object} options
  * @param {string} options.tasksPath
@@ -47,6 +57,8 @@ async function setStatus(tasksPath, id, status) {
  *   with OPEN, MERGED or CLOSED
  * @param {(ms: number) => Promise<void>} options.sleep
  * @param {number} [options.pollMs] wait between pull request checks
+ * @param {number} [options.idleMs] wait between checks for new tasks
+ * @param {AbortSignal} [options.signal] ends the run when aborted
  * @param {(message: string) => void} [options.log]
  * @returns {Promise<{ok: true, completed: string[]} | {ok: false, completed: string[], reason: string}>}
  */
@@ -56,12 +68,19 @@ export async function runLoop({
   getPrState,
   sleep,
   pollMs = 60_000,
+  idleMs = 60_000,
+  signal,
   log = console.log,
 }) {
   const completed = [];
   const stop = (reason) => ({ ok: false, completed, reason });
+  const aborted = { ok: true, completed };
+  // What was logged when the loop started waiting, so that later checks stay
+  // quiet until there is something new to say.
+  let waitingNote = null;
 
   while (true) {
+    if (signal?.aborted) return aborted;
     const tasks = await readTasks(tasksPath);
 
     const inProgress = tasks.find((task) => statusOf(task) === 'in_progress');
@@ -81,6 +100,7 @@ export async function runLoop({
       let state = await getPrState(inReview.pr);
       while (state === 'OPEN') {
         await sleep(pollMs);
+        if (signal?.aborted) return aborted;
         state = await getPrState(inReview.pr);
       }
       if (state !== 'MERGED') {
@@ -97,12 +117,19 @@ export async function runLoop({
       const blocked = tasks
         .filter((t) => statusOf(t) === 'todo')
         .map((t) => `${t.id} (waiting on ${unmetDependencies(t, tasks).join(', ')})`);
-      if (blocked.length > 0) {
-        return stop(`These tasks can never run: ${blocked.join(', ')}.`);
+      const note =
+        blocked.length > 0
+          ? `No task can run until these are unblocked: ${blocked.join(', ')}. Waiting.`
+          : 'No tasks to run. Waiting for new ones.';
+      if (note !== waitingNote) {
+        log(note);
+        waitingNote = note;
       }
-      return { ok: true, completed };
+      await sleep(idleMs);
+      continue;
     }
 
+    waitingNote = null;
     log(`${task.id}: starting "${task.title}"`);
     await setStatus(tasksPath, task.id, 'in_progress');
     const exitCode = await runDevTask(task);

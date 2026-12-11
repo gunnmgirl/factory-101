@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { buildClaudeArgs, buildPrompt } from '../src/claude.js';
 import { nextTask, runLoop } from '../src/loop.js';
+import { parseOptions } from '../src/options.js';
 
 const task = (id, overrides = {}) => ({
   id,
@@ -58,8 +62,13 @@ describe('nextTask', () => {
 });
 
 describe('runLoop', () => {
+  const POLL = 1000;
+  const IDLE = 30_000;
+
   let tasksPath;
   let events;
+  let waits;
+  let logs;
 
   const read = async () => JSON.parse(await readFile(tasksPath, 'utf8'));
   const write = (tasks) => writeFile(tasksPath, JSON.stringify(tasks, null, 2));
@@ -83,21 +92,46 @@ describe('runLoop', () => {
     return 'MERGED';
   };
 
-  const run = (overrides = {}) =>
-    runLoop({
+  // The loop never returns on its own, so every run is ended through its
+  // signal. `onIdle` is called each time the loop waits for new tasks, with
+  // the number of waits so far, and by default ends the run on the first one.
+  const run = ({ onIdle, ...overrides } = {}) => {
+    const controller = new AbortController();
+    const stopRun = () => controller.abort();
+    const pollMs = overrides.pollMs ?? POLL;
+    let idleChecks = 0;
+    return runLoop({
       tasksPath,
       runDevTask: opensPr,
       getPrState: merged,
-      sleep: async () => {
-        events.push('sleep');
+      sleep: async (ms) => {
+        waits.push(ms);
+        if (ms === pollMs) {
+          events.push('sleep');
+          return;
+        }
+        idleChecks += 1;
+        await (onIdle ?? stopRun)(idleChecks, stopRun);
       },
-      log: () => {},
+      pollMs,
+      idleMs: IDLE,
+      signal: controller.signal,
+      log: (message) => {
+        logs.push(message);
+      },
       ...overrides,
     });
+  };
+
+  const stopOnCheck = (last) => (check, stopRun) => {
+    if (check === last) stopRun();
+  };
 
   beforeEach(async () => {
     tasksPath = join(await mkdtemp(join(tmpdir(), 'factory-loop-')), 'tasks.json');
     events = [];
+    waits = [];
+    logs = [];
   });
 
   it('runs every task in dependency order and marks each one done', async () => {
@@ -154,17 +188,10 @@ describe('runLoop', () => {
   it('waits the configured interval between pull request checks', async () => {
     await write([task('T1')]);
     const states = ['OPEN', 'MERGED'];
-    const waits = [];
 
-    await run({
-      pollMs: 5000,
-      getPrState: async () => states.shift(),
-      sleep: async (ms) => {
-        waits.push(ms);
-      },
-    });
+    await run({ pollMs: 5000, getPrState: async () => states.shift() });
 
-    assert.deepEqual(waits, [5000]);
+    assert.deepEqual(waits, [5000, IDLE]);
   });
 
   it('keeps the pull request and the other fields the process wrote', async () => {
@@ -269,27 +296,169 @@ describe('runLoop', () => {
     assert.match(result.reason, /T1/);
   });
 
-  it('reports the tasks that can never run', async () => {
+  it('waits and reads the file again when every task is done', async () => {
+    await write([task('T1', { status: 'done' })]);
+
+    const result = await run({ onIdle: stopOnCheck(3) });
+
+    assert.deepEqual(result, { ok: true, completed: [] });
+    assert.deepEqual(waits, [IDLE, IDLE, IDLE]);
+    assert.deepEqual(events, []);
+  });
+
+  it('waits when tasks.json does not exist and runs a task once it is created', async () => {
+    const result = await run({
+      onIdle: async (check, stopRun) => {
+        if (check === 2) await write([task('T1')]);
+        if (check === 3) stopRun();
+      },
+    });
+
+    assert.deepEqual(result, { ok: true, completed: ['T1'] });
+    assert.deepEqual(waits, [IDLE, IDLE, IDLE]);
+    assert.deepEqual(events, ['run T1', `check ${prUrl('T1')}`]);
+    assert.deepEqual(await statuses(), { T1: 'done' });
+  });
+
+  it('waits and reads the file again when tasks.json is an empty array', async () => {
+    await write([]);
+
+    const result = await run({ onIdle: stopOnCheck(3) });
+
+    assert.deepEqual(result, { ok: true, completed: [] });
+    assert.deepEqual(waits, [IDLE, IDLE, IDLE]);
+    assert.deepEqual(events, []);
+  });
+
+  it('starts a task that is added while the loop is waiting', async () => {
+    await write([task('T1', { status: 'done' })]);
+
+    const result = await run({
+      onIdle: async (check, stopRun) => {
+        if (check === 1) await write([...(await read()), task('T2', { dependencies: ['T1'] })]);
+        if (check === 2) stopRun();
+      },
+    });
+
+    assert.deepEqual(events, ['run T2', `check ${prUrl('T2')}`]);
+    assert.deepEqual(result, { ok: true, completed: ['T2'] });
+    assert.deepEqual(await statuses(), { T1: 'done', T2: 'done' });
+  });
+
+  it('waits on blocked tasks and runs them once their dependencies are fixed', async () => {
     await write([
       task('T1', { dependencies: ['T2'] }),
       task('T2', { dependencies: ['T1'] }),
       task('T3', { dependencies: ['T9'] }),
     ]);
 
-    const result = await run();
+    const result = await run({
+      onIdle: async (check, stopRun) => {
+        if (check === 1) assert.deepEqual(events, []);
+        if (check === 2) {
+          await write([task('T1', { dependencies: ['T2'] }), task('T2'), task('T3')]);
+        }
+        if (check === 3) stopRun();
+      },
+    });
 
-    assert.equal(result.ok, false);
-    assert.match(result.reason, /T1 \(waiting on T2\)/);
-    assert.match(result.reason, /T2 \(waiting on T1\)/);
-    assert.match(result.reason, /T3 \(waiting on T9\)/);
-    assert.deepEqual(events, []);
+    assert.deepEqual(result, { ok: true, completed: ['T2', 'T1', 'T3'] });
+    assert.deepEqual(await statuses(), { T1: 'done', T2: 'done', T3: 'done' });
   });
 
-  it('finishes straight away when every task is done', async () => {
+  it('logs each blocked task and the ids it is waiting on', async () => {
+    await write([
+      task('T1', { dependencies: ['T2'] }),
+      task('T2', { dependencies: ['T1'] }),
+      task('T3', { dependencies: ['T9', 'T1'] }),
+    ]);
+
+    await run();
+
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /T1 \(waiting on T2\)/);
+    assert.match(logs[0], /T2 \(waiting on T1\)/);
+    assert.match(logs[0], /T3 \(waiting on T9, T1\)/);
+  });
+
+  it('logs once across several checks with nothing to run', async () => {
     await write([task('T1', { status: 'done' })]);
 
-    assert.deepEqual(await run(), { ok: true, completed: [] });
+    await run({ onIdle: stopOnCheck(4) });
+
+    assert.equal(waits.length, 4);
+    assert.equal(logs.length, 1);
+  });
+
+  it('logs once across several checks without a tasks file', async () => {
+    await run({ onIdle: stopOnCheck(4) });
+
+    assert.equal(waits.length, 4);
+    assert.equal(logs.length, 1);
+  });
+
+  it('logs the blocked tasks again only when the list changes', async () => {
+    await write([task('T1', { dependencies: ['T8'] })]);
+
+    await run({
+      onIdle: async (check, stopRun) => {
+        if (check === 3) await write([task('T1', { dependencies: ['T9'] })]);
+        if (check === 6) stopRun();
+      },
+    });
+
+    assert.equal(logs.length, 2);
+    assert.match(logs[0], /T1 \(waiting on T8\)/);
+    assert.match(logs[1], /T1 \(waiting on T9\)/);
+  });
+
+  it('waits 60 seconds between checks for new tasks by default', async () => {
+    await write([]);
+
+    await run({ idleMs: undefined });
+
+    assert.deepEqual(waits, [60_000]);
+  });
+
+  it('returns without starting a task when the signal is already aborted', async () => {
+    await write([task('T1')]);
+
+    const result = await run({ signal: AbortSignal.abort() });
+
+    assert.deepEqual(result, { ok: true, completed: [] });
     assert.deepEqual(events, []);
+    assert.deepEqual(await statuses(), { T1: 'todo' });
+  });
+
+  it('returns what it completed and starts nothing else once the signal is aborted', async () => {
+    await write([task('T1'), task('T2')]);
+    const controller = new AbortController();
+
+    const result = await run({
+      signal: controller.signal,
+      getPrState: async () => {
+        controller.abort();
+        return 'MERGED';
+      },
+    });
+
+    assert.deepEqual(result, { ok: true, completed: ['T1'] });
+    assert.deepEqual(events, ['run T1']);
+    assert.deepEqual(await statuses(), { T1: 'done', T2: 'todo' });
+  });
+
+  it('stops waiting for a pull request once the signal is aborted', async () => {
+    await write([task('T1')]);
+    const controller = new AbortController();
+
+    const result = await run({
+      signal: controller.signal,
+      getPrState: async () => 'OPEN',
+      sleep: async () => controller.abort(),
+    });
+
+    assert.deepEqual(result, { ok: true, completed: [] });
+    assert.deepEqual(await statuses(), { T1: 'in_review' });
   });
 
   it('fails when tasks.json is not an array', async () => {
@@ -312,5 +481,74 @@ describe('claude command', () => {
       buildClaudeArgs('the prompt', { permissionMode: 'auto', extraArgs: ['--model', 'sonnet'] }),
       ['-p', 'the prompt', '--permission-mode', 'auto', '--model', 'sonnet'],
     );
+  });
+});
+
+describe('command line options', () => {
+  const cliPath = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+  const cli = (...args) =>
+    promisify(execFile)(process.execPath, [cliPath, ...args]).then(
+      ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+      ({ code, stdout, stderr }) => ({ code, stdout, stderr }),
+    );
+
+  it('waits 60 seconds between checks, for pull requests and for new tasks, by default', () => {
+    const { options } = parseOptions([]);
+
+    assert.equal(options.pollMs, 60_000);
+    assert.equal(options.idleMs, 60_000);
+  });
+
+  it('turns --idle-seconds into the wait between checks for new tasks', () => {
+    const { options } = parseOptions(['--idle-seconds', '5']);
+
+    assert.equal(options.idleMs, 5000);
+    assert.equal(options.pollMs, 60_000);
+  });
+
+  it('turns --poll-seconds into the wait between pull request checks', () => {
+    const { options } = parseOptions(['--poll-seconds', '5']);
+
+    assert.equal(options.pollMs, 5000);
+    assert.equal(options.idleMs, 60_000);
+  });
+
+  it('keeps the tasks file, the permission mode and the extra claude arguments', () => {
+    const { options } = parseOptions([
+      '--tasks', 'work/tasks.json', '--permission-mode', 'plan', '--', '--model', 'sonnet',
+    ]);
+
+    assert.equal(options.tasks, 'work/tasks.json');
+    assert.equal(options.permissionMode, 'plan');
+    assert.deepEqual(options.extraArgs, ['--model', 'sonnet']);
+  });
+
+  for (const value of ['0', '-5', 'soon', '']) {
+    it(`rejects --idle-seconds "${value}"`, () => {
+      const { error } = parseOptions([`--idle-seconds=${value}`]);
+
+      assert.match(error, /--idle-seconds must be a positive number/);
+    });
+  }
+
+  it('rejects --poll-seconds that is not a positive number', () => {
+    const { error } = parseOptions(['--poll-seconds', '0']);
+
+    assert.match(error, /--poll-seconds must be a positive number/);
+  });
+
+  it('prints an error and exits with code 2 for a bad --idle-seconds', async () => {
+    const { code, stderr } = await cli('--idle-seconds', 'soon');
+
+    assert.equal(code, 2);
+    assert.match(stderr, /--idle-seconds must be a positive number, got "soon"/);
+  });
+
+  it('lists --idle-seconds with its default in --help', async () => {
+    const { code, stdout } = await cli('--help');
+
+    assert.equal(code, 0);
+    assert.match(stdout, /--idle-seconds <n>.*\(default: 60\)/);
+    assert.match(stdout, /Ctrl\+C/);
   });
 });
