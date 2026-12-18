@@ -81,6 +81,7 @@ Work test-first. The acceptance criteria are the definition of done, and the uni
 - Delete the existing tests that the task's `tests.retires` names, in this step. Delete an existing test only when `tests.retires` names it: a task without `tests.retires` retires none. If a test that `retires` does not name seems to need deleting, stop and tell the engineer.
 - Run the new tests and confirm that each one fails because the behaviour is missing. Calling something that does not exist yet counts. A typo or a broken import in the test itself does not: fix the test and run it again. Keep the command and the summary lines of the failing output for the pull request body.
 - If a new test passes before any code is written, find out why. Either the criterion already holds, in which case keep the test and say so in the pull request body, or the test does not check the criterion, in which case fix the test.
+- Fix the tests now, while you prove that they fail. This step is the last point at which a test may change: once the tests are committed they are frozen, as step 3 describes.
 - Commit only the test files, staged by name, together with a test runner you had to add. Say in the commit message that the tests fail until the next commit. Note the hash of this commit for the pull request body.
 
 A criterion that no unit test can check, such as a change to a markdown file or one about visual appearance, gets no failing test. It is verified another way in step 4. When no criterion of the task can be unit tested, there is no test commit: go on to step 3 and say so in the pull request body.
@@ -93,11 +94,14 @@ Implement what the task's description says, until the tests from step 2 pass and
 - Follow the conventions already in the code around the change: structure, naming, error handling, the libraries in use.
 - Stay inside the task. Other tasks in `tasks.json` cover the rest of the feature, and a pull request that does part of another task's work makes both harder to review. If you notice something worth fixing that the task does not cover, mention it in the pull request body and leave it alone.
 - If the description or the design conflicts with what the code allows, or an acceptance criterion cannot be met as written, stop and tell the engineer what you found. Do not quietly build something different from the task.
-- When a test fails, fix the code. Do not change the tests from step 2 to make them pass. Change a test only when the test itself is wrong, and say why in the pull request body. Do not skip, delete or weaken a test to get a passing run, and do not special-case the code for the test's inputs.
+- When a test fails, fix the code. Do not skip, delete or weaken a test to get a passing run, and do not special-case the code for the test's inputs.
+- The tests are frozen once they are committed. After the test commit of step 2, never change a test file that is in that commit: do not edit it, do not delete it, do not add a skip or only marker, and do not change the test runner's configuration so that it excludes a test. The tests were written first, so the only way to a passing run is to make the code pass them.
+- When you believe a test from the test commit is wrong, still do not change it. Treat the failing test as a check you could not fix, as described under "When a check still fails" in step 4: open the pull request as a draft and say in its "Failing checks" section which test you believe is wrong and why. The engineer decides what happens to the test.
+- You may add further tests in later commits, in new test files, because every file of the test commit stays as it is.
 - Once the new tests pass, you may clean up the code briefly, as long as the tests still pass afterwards.
 - Commit the code as a second commit, after the test commit, with the files staged by name.
 
-The test commit comes before the code commit on the branch and is never amended, squashed or reordered. A fix to a test that turned out to be wrong goes into a later commit, not into the test commit. Both commits stay local until step 5, where they are pushed together.
+The test commit comes before the code commit on the branch and is never amended, squashed or reordered. Both commits stay local until step 5, where they are pushed together.
 
 ## 4. Verify
 
@@ -117,6 +121,7 @@ Run three checks on the finished change. The pull request shows the result of ea
 - Keep the exact command and the summary lines of its output for each check that ran. They go into the pull request body.
 - Check that every acceptance criterion is covered by a passing test from step 2. A criterion that a unit test cannot check is verified another way now, such as by reading the finished file. Record how in the pull request body.
 - When a check fails, fix it before you do anything else. The rules of step 3 apply: fix the code, not the test. Commit the fix as a new commit and leave the test commit as it is. Then run all three checks again, because a fix for one can break another.
+- Before you open the pull request, run `git diff <test commit> HEAD -- <test files>`, with the hash of the test commit and the test files that are in it. Confirm that it shows no change. If it shows one, restore those files to their state in the test commit in a new commit and run the three checks again. A task with no test commit skips this.
 
 ### When a check still fails
 
@@ -130,6 +135,8 @@ A check that still fails after you have tried to fix it does not stop the task. 
 
 The draft is for a failure you could not fix, not a way to skip fixing one.
 
+A test from the test commit that you believe is wrong is handled the same way. Leave the test unchanged and failing, and name it in the "Failing checks" section with the reason you believe it is wrong.
+
 ## 5. Create a pull request
 
 Push the branch, with the test commit and the code commit together, and open a pull request against the default branch with `gh pr create`. When a check from step 4 still fails, use `gh pr create --draft`.
@@ -141,7 +148,7 @@ Push the branch, with the test commit and the code commit together, and open a p
 ```markdown
 ## Failing checks
 
-<Leave this section out when every check passed or is not configured. Otherwise, for each failing check: its name, the summary lines of the failing output, what you tried and what you think the cause is.>
+<Leave this section out when every check passed or is not configured. Otherwise, for each failing check: its name, the summary lines of the failing output, what you tried and what you think the cause is. When a test from the test commit fails because you believe the test is wrong, name the test and say why.>
 
 ## Task
 
@@ -175,6 +182,8 @@ Test commit: `<hash>`
 
 <The command you ran on the new tests before writing the code, and the summary lines of its failing output. When the task has no test commit, say so here and why.>
 
+The test files are unchanged since the test commit. To check: `git diff <test commit> HEAD -- <test files>` shows no change.
+
 ## Local checks
 
 | Check | Command | Result |
@@ -185,7 +194,7 @@ Test commit: `<hash>`
 
 ## Notes
 
-<Anything outside the task that you noticed and left alone, a test setup you added, a new test that passed before the code because its criterion already held, or a test you changed and why. Leave this section out when there is nothing to say.>
+<Anything outside the task that you noticed and left alone, a test setup you added, or a new test that passed before the code because its criterion already held. Leave this section out when there is nothing to say.>
 ```
 
 Every acceptance criterion from the task appears in the list, each with the test or other check that verifies it.
