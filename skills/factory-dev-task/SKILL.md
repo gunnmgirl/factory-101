@@ -1,6 +1,6 @@
 ---
 name: factory-dev-task
-description: Use when an engineer hands over a single task to implement, by its id in tasks.json ("do T3", "implement T3", "dev task T3") or as a pasted task with a title, description and acceptance criteria. Creates a branch, writes the code, verifies it with unit tests and opens a pull request.
+description: Use when an engineer hands over a single task to implement, by its id in tasks.json ("do T3", "implement T3", "dev task T3") or as a pasted task with a title, description and acceptance criteria. Creates a branch, writes the failing unit tests before the code, writes the code until they pass, verifies it and opens a pull request.
 ---
 
 # Factory dev task
@@ -14,7 +14,7 @@ Work through the task without checking in at each step. Stop and tell the engine
 The engineer gives you a task in one of two ways:
 
 - **By id**, such as `T3`. Read `tasks.json` in the repository root and find the task with that `id`. If the file or the id does not exist, say so and stop.
-- **Directly**, as text or JSON in the conversation. It needs at least a title, a description and acceptance criteria. If the acceptance criteria are missing, ask for them, because they are what you verify against in step 3.
+- **Directly**, as text or JSON in the conversation. It needs at least a title, a description and acceptance criteria. If the acceptance criteria are missing, ask for them, because they are what you write the tests from in step 2 and verify against in step 4.
 
 ### Status
 
@@ -24,7 +24,7 @@ Each task in `tasks.json` has a `status`, and this skill keeps it current:
 |---|---|---|
 | `todo` | Nobody has started it. | By `factory-plan`, when the task is created. A task with no status counts as `todo`. |
 | `in_progress` | Someone is working on it. | By you, when you start (step 1). |
-| `in_review` | A pull request is open. The task also gets a `pr` field holding the pull request URL. | By you, when you open the pull request (step 4). |
+| `in_review` | A pull request is open. The task also gets a `pr` field holding the pull request URL. | By you, when you open the pull request (step 5). |
 | `done` | The pull request has merged, so the work is on the default branch. | By you, when you find that a task's pull request has merged (see below). |
 
 Change only the `status` and `pr` fields, and only for the task concerned. `tasks.json` is local working state, so update it in place and never stage or commit it. A task given directly in the conversation has no entry in the file, so skip the status updates for it.
@@ -59,7 +59,7 @@ If any dependency is not satisfied, stop and tell the engineer which one and wha
 
 Read the repository's own instructions (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the README) before changing anything. Where they say how to name branches, run tests or write pull requests, they take priority over this skill.
 
-If the task has a `design` field, read the file it names before writing any code. If the field is set and the file does not exist, stop and tell the engineer which path is missing. Do not go ahead from the task alone, because the design holds decisions the task does not repeat.
+If the task has a `design` field, read the file it names before writing any test or code. If the field is set and the file does not exist, stop and tell the engineer which path is missing. Do not go ahead from the task alone, because the design holds decisions the task does not repeat.
 
 ## 1. Create a branch
 
@@ -70,36 +70,49 @@ Start from a clean, current copy of the default branch.
 - Name the branch after the task: the id in lower case, then the title as a short slug, such as `t3-add-login-rate-limiting`. For a task without an id, use the slug alone.
 - Set the task's status to `in_progress`.
 
-## 2. Write the code
+## 2. Write the failing tests
 
-Implement what the task's description says, to the point where every acceptance criterion holds.
+Work test-first. The acceptance criteria are the definition of done, and the unit tests are the evidence for it, so the tests are written and seen to fail before any production code exists.
 
-- When the task has a `design`, build the approach it describes. Do not pick an option it lists as rejected, and keep its risks and breaking changes in mind while you work.
-- Read the code around the change first, and follow the conventions already there: structure, naming, error handling, the libraries in use.
-- Stay inside the task. Other tasks in `tasks.json` cover the rest of the feature, and a pull request that does part of another task's work makes both harder to review. If you notice something worth fixing that the task does not cover, mention it in the pull request body and leave it alone.
-- If the description or the design conflicts with what the code allows, or an acceptance criterion cannot be met as written, stop and tell the engineer what you found. Do not quietly build something different from the task.
-
-## 3. Verify with unit tests
-
-The acceptance criteria are the definition of done, and the unit tests are the evidence for it.
-
-- Write unit tests so that each acceptance criterion is covered by at least one test that would fail if the criterion did not hold. Put them where the repository's existing tests live and write them in the same style.
+- Read the code around the change first, so that the tests call the code the way the repository does.
+- Before writing any production code, write unit tests so that each acceptance criterion is covered by at least one test that would fail if the criterion did not hold. Put them where the repository's existing tests live and write them in the same style.
 - When the task has `tests.adds`, write each test it names as well. These come on top of covering every acceptance criterion and do not replace it.
 - If the repository has no test setup, add the standard test runner for its language with the least configuration that works, and say so in the pull request body.
-- Run the whole unit test suite with the repository's own command, not only the new tests, so that you find anything the change broke.
-- When a test fails, fix the code. Change a test only when the test itself is wrong, and say why in the pull request body. Do not skip, delete or weaken a test to get a passing run, and do not special-case the code for the test's inputs.
-- Delete an existing test only when the task's `tests.retires` names it. Every other test stays under the rule above, and a task without `tests.retires` retires none. If a test that `retires` does not name seems to need deleting, stop and tell the engineer.
-- Run the linter and formatter as well if the repository has them.
+- Delete the existing tests that the task's `tests.retires` names, in this step. Delete an existing test only when `tests.retires` names it: a task without `tests.retires` retires none. If a test that `retires` does not name seems to need deleting, stop and tell the engineer.
+- Run the new tests and confirm that each one fails because the behaviour is missing. Calling something that does not exist yet counts. A typo or a broken import in the test itself does not: fix the test and run it again. Keep the command and the summary lines of the failing output for the pull request body.
+- If a new test passes before any code is written, find out why. Either the criterion already holds, in which case keep the test and say so in the pull request body, or the test does not check the criterion, in which case fix the test.
+- Commit only the test files, staged by name, together with a test runner you had to add. Say in the commit message that the tests fail until the next commit. Note the hash of this commit for the pull request body.
 
-A criterion that a unit test cannot check, such as one about visual appearance, is verified another way. Record how in the pull request body.
+A criterion that no unit test can check, such as a change to a markdown file or one about visual appearance, gets no failing test. It is verified another way in step 4. When no criterion of the task can be unit tested, there is no test commit: go on to step 3 and say so in the pull request body.
+
+## 3. Write the code
+
+Implement what the task's description says, until the tests from step 2 pass and every acceptance criterion holds.
+
+- When the task has a `design`, build the approach it describes. Do not pick an option it lists as rejected, and keep its risks and breaking changes in mind while you work.
+- Follow the conventions already in the code around the change: structure, naming, error handling, the libraries in use.
+- Stay inside the task. Other tasks in `tasks.json` cover the rest of the feature, and a pull request that does part of another task's work makes both harder to review. If you notice something worth fixing that the task does not cover, mention it in the pull request body and leave it alone.
+- If the description or the design conflicts with what the code allows, or an acceptance criterion cannot be met as written, stop and tell the engineer what you found. Do not quietly build something different from the task.
+- When a test fails, fix the code. Do not change the tests from step 2 to make them pass. Change a test only when the test itself is wrong, and say why in the pull request body. Do not skip, delete or weaken a test to get a passing run, and do not special-case the code for the test's inputs.
+- Once the new tests pass, you may clean up the code briefly, as long as the tests still pass afterwards.
+- Commit the code as a second commit, after the test commit, with the files staged by name.
+
+The test commit comes before the code commit on the branch and is never amended, squashed or reordered. A fix to a test that turned out to be wrong goes into a later commit, not into the test commit. Both commits stay local until step 5, where they are pushed together.
+
+## 4. Verify
+
+- Run the whole unit test suite with the repository's own command, not only the new tests, so that you find anything the change broke.
+- Check that every acceptance criterion is covered by a passing test from step 2. A criterion that a unit test cannot check is verified another way now, such as by reading the finished file. Record how in the pull request body.
+- Run the linter and formatter as well if the repository has them.
+- When something fails, the rules of step 3 apply: fix the code, not the test. Commit the fix as a new commit and leave the test commit as it is.
 
 Do not open the pull request while tests are failing. If you cannot get them to pass, stop and report what fails, what you tried and what you think the cause is.
 
-## 4. Create a pull request
+## 5. Create a pull request
 
-Commit the change, push the branch and open a pull request against the default branch with `gh pr create`.
+Push the branch, with the test commit and the code commit together, and open a pull request against the default branch with `gh pr create`.
 
-- Stage the files you changed by name, so that `tasks.json` stays out of the commit. Never stage or commit a file under `designs/` either. Write commit messages that say what changed and why, in the style of the repository's history.
+- In every commit, stage the files you changed by name, so that `tasks.json` stays out of the commit. Never stage or commit a file under `designs/` either. Write commit messages that say what changed and why, in the style of the repository's history.
 - Use the task's title as the pull request title, with the task id in front when there is one: `T3: Add rate limiting to the login endpoint`.
 - Write the body for a reviewer who has not seen the task or this conversation:
 
@@ -130,13 +143,19 @@ Added:
 Retired:
 - `login.test.ts`: "allows unlimited attempts", named in the task's `tests.retires`
 
+## Red run
+
+Test commit: `<hash>`
+
+<The command you ran on the new tests before writing the code, and the summary lines of its failing output. When the task has no test commit, say so here and why.>
+
 ## Test run
 
-<The command you ran and the summary lines of its output.>
+<The command you ran on the whole suite after writing the code, and the summary lines of its passing output.>
 
 ## Notes
 
-<Anything outside the task that you noticed and left alone, a test setup you added, or a test you changed and why. Leave this section out when there is nothing to say.>
+<Anything outside the task that you noticed and left alone, a test setup you added, a new test that passed before the code because its criterion already held, or a test you changed and why. Leave this section out when there is nothing to say.>
 ```
 
 Every acceptance criterion from the task appears in the list, each with the test or other check that verifies it.
