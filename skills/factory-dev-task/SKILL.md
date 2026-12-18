@@ -1,6 +1,6 @@
 ---
 name: factory-dev-task
-description: Use when an engineer hands over a single task to implement, by its id in tasks.json ("do T3", "implement T3", "dev task T3") or as a pasted task with a title, description and acceptance criteria. Creates a branch, writes the failing unit tests before the code, writes the code until they pass, verifies it and opens a pull request.
+description: Use when an engineer hands over a single task to implement, by its id in tasks.json ("do T3", "implement T3", "dev task T3") or as a pasted task with a title, description and acceptance criteria. Creates a branch, writes the failing unit tests before the code, writes the code until they pass, runs the tests, lint and type check locally and opens a pull request that shows the results.
 ---
 
 # Factory dev task
@@ -101,22 +101,48 @@ The test commit comes before the code commit on the branch and is never amended,
 
 ## 4. Verify
 
-- Run the whole unit test suite with the repository's own command, not only the new tests, so that you find anything the change broke.
-- Check that every acceptance criterion is covered by a passing test from step 2. A criterion that a unit test cannot check is verified another way now, such as by reading the finished file. Record how in the pull request body.
-- Run the linter and formatter as well if the repository has them.
-- When something fails, the rules of step 3 apply: fix the code, not the test. Commit the fix as a new commit and leave the test commit as it is.
+Run three checks on the finished change. The pull request shows the result of each one, so a reviewer can see what ran on your machine and how it ended.
 
-Do not open the pull request while tests are failing. If you cannot get them to pass, stop and report what fails, what you tried and what you think the cause is.
+| Check | What it runs |
+|---|---|
+| Unit tests | The whole unit test suite, not only the new tests, so that you find anything the change broke. |
+| Lint | The linter and the formatter. When the repository has both, run both. |
+| Type check | The type checker. |
+
+- Find each check's command in the repository itself: its instructions (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, the README), the scripts in `package.json` or the equivalent for the language, and the CI configuration. Do not invent a command. One that the repository does not name may not be the one its reviewers and CI rely on.
+- Each check ends with one of three results:
+  - `passed`: the command ran and reported no failure.
+  - `failed`: the command ran and reported a failure.
+  - `not configured`: the repository has no such check. Record it and move on. Do not set up a linter or a type check that the repository does not have, because that grows the pull request beyond its task. Unit tests are the exception: a repository with no test setup gets a test runner in step 2.
+- Keep the exact command and the summary lines of its output for each check that ran. They go into the pull request body.
+- Check that every acceptance criterion is covered by a passing test from step 2. A criterion that a unit test cannot check is verified another way now, such as by reading the finished file. Record how in the pull request body.
+- When a check fails, fix it before you do anything else. The rules of step 3 apply: fix the code, not the test. Commit the fix as a new commit and leave the test commit as it is. Then run all three checks again, because a fix for one can break another.
+
+### When a check still fails
+
+A check that still fails after you have tried to fix it does not stop the task. A failure that shows only in a terminal is lost, so it goes into a pull request that cannot be merged by accident:
+
+- Commit what you have, with the files staged by name, and push.
+- Open the pull request as a draft with `gh pr create --draft`.
+- Start the body with a "Failing checks" section, as in the template in step 5. For each failing check it gives the name, the summary lines of the failing output, what you tried and what you think the cause is.
+- Set the task to `in_review` with its `pr`, as for any other pull request. The factory loop waits on every open pull request, and a draft counts as open.
+- Say in your final message that the pull request is a draft and which check failed.
+
+The draft is for a failure you could not fix, not a way to skip fixing one.
 
 ## 5. Create a pull request
 
-Push the branch, with the test commit and the code commit together, and open a pull request against the default branch with `gh pr create`.
+Push the branch, with the test commit and the code commit together, and open a pull request against the default branch with `gh pr create`. When a check from step 4 still fails, use `gh pr create --draft`.
 
 - In every commit, stage the files you changed by name, so that `tasks.json` stays out of the commit. Never stage or commit a file under `designs/` either. Write commit messages that say what changed and why, in the style of the repository's history.
 - Use the task's title as the pull request title, with the task id in front when there is one: `T3: Add rate limiting to the login endpoint`.
 - Write the body for a reviewer who has not seen the task or this conversation:
 
 ```markdown
+## Failing checks
+
+<Leave this section out when every check passed or is not configured. Otherwise, for each failing check: its name, the summary lines of the failing output, what you tried and what you think the cause is.>
+
 ## Task
 
 T3: Add rate limiting to the login endpoint
@@ -149,9 +175,13 @@ Test commit: `<hash>`
 
 <The command you ran on the new tests before writing the code, and the summary lines of its failing output. When the task has no test commit, say so here and why.>
 
-## Test run
+## Local checks
 
-<The command you ran on the whole suite after writing the code, and the summary lines of its passing output.>
+| Check | Command | Result |
+|---|---|---|
+| Unit tests | `npm test` | passed: 58 tests, 0 failed |
+| Lint | `npm run lint` | passed: no problems found |
+| Type check | — | not configured |
 
 ## Notes
 
@@ -162,8 +192,10 @@ Every acceptance criterion from the task appears in the list, each with the test
 
 Under Tests, list every test you added, including each one from the task's `tests.adds`, and every test you retired. Write "None" under a heading that has nothing to list.
 
-Once the pull request is open, set the task's status to `in_review` and its `pr` field to the pull request URL. Do not set it to `done`: that happens only after the pull request merges. Do not merge the pull request yourself.
+The "Local checks" table always has the three rows Unit tests, Lint and Type check, so that a reviewer sees that a missing check was looked for and not skipped. A check that ran shows its exact command and `passed` or `failed` with the summary of its output. A check the repository does not have shows `not configured` and no command.
+
+Once the pull request is open, as a draft or not, set the task's status to `in_review` and its `pr` field to the pull request URL. Do not set it to `done`: that happens only after the pull request merges. Do not merge the pull request yourself.
 
 If you stop before opening a pull request, leave the status at `in_progress` and tell the engineer, so that they can decide whether to continue the task or reset it.
 
-Finish by giving the engineer the pull request URL and one line on the test result.
+Finish by giving the engineer the pull request URL and one line on the result of the three checks. When the pull request is a draft, say so and name the check that failed.
