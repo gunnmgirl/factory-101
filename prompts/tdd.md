@@ -1,2 +1,3 @@
 Lets enhance our dev-task skill because we want to do a TDD (Test Driven Development) so we should write red tests first.
 We also want to run the test locally. Run the lint and type check as well. When the PR is opened we want to show evidence that it ran things locally and all has passed locally - if it didn't pass then it should note that in the PR body.
+When the agent is gathering all the evidence that acceptance criteria passed, we want to do that in a separate session or with a sub-agent to make sure it's not biased by its current context.
