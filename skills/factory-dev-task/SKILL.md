@@ -1,6 +1,6 @@
 ---
 name: factory-dev-task
-description: Use when an engineer hands over a single task to implement, by its id in tasks.json ("do T3", "implement T3", "dev task T3") or as a pasted task with a title, description and acceptance criteria. Creates a branch, writes the failing unit tests before the code, writes the code until they pass, runs the tests, lint and type check locally and opens a pull request that shows the results.
+description: Use when an engineer hands over a single task to implement, by its id in tasks.json ("do T3", "implement T3", "dev task T3") or as a pasted task with a title, description and acceptance criteria. Creates a branch, writes the failing unit tests before the code, writes the code until they pass, runs the tests, lint and type check locally, has an independent sub-agent verify the acceptance criteria and opens a pull request that shows the results.
 ---
 
 # Factory dev task
@@ -14,7 +14,7 @@ Work through the task without checking in at each step. Stop and tell the engine
 The engineer gives you a task in one of two ways:
 
 - **By id**, such as `T3`. Read `tasks.json` in the repository root and find the task with that `id`. If the file or the id does not exist, say so and stop.
-- **Directly**, as text or JSON in the conversation. It needs at least a title, a description and acceptance criteria. If the acceptance criteria are missing, ask for them, because they are what you write the tests from in step 2 and verify against in step 4.
+- **Directly**, as text or JSON in the conversation. It needs at least a title, a description and acceptance criteria. If the acceptance criteria are missing, ask for them, because they are what you write the tests from in step 2 and what the change is verified against in step 4.
 
 ### Status
 
@@ -119,9 +119,53 @@ Run three checks on the finished change. The pull request shows the result of ea
   - `failed`: the command ran and reported a failure.
   - `not configured`: the repository has no such check. Record it and move on. Do not set up a linter or a type check that the repository does not have, because that grows the pull request beyond its task. Unit tests are the exception: a repository with no test setup gets a test runner in step 2.
 - Keep the exact command and the summary lines of its output for each check that ran. They go into the pull request body.
-- Check that every acceptance criterion is covered by a passing test from step 2. A criterion that a unit test cannot check is verified another way now, such as by reading the finished file. Record how in the pull request body.
+- Do not decide yourself whether the acceptance criteria are met. Once all three checks have passed, a fresh sub-agent gathers that evidence, as described under "Verify the acceptance criteria independently" below.
 - When a check fails, fix it before you do anything else. The rules of step 3 apply: fix the code, not the test. Commit the fix as a new commit and leave the test commit as it is. Then run all three checks again, because a fix for one can break another.
 - Before you open the pull request, run `git diff <test commit> HEAD -- <test files>`, with the hash of the test commit and the test files that are in it. Confirm that it shows no change. If it shows one, restore those files to their state in the test commit in a new commit and run the three checks again. A task with no test commit skips this.
+
+### Verify the acceptance criteria independently
+
+You built the change, so your view of whether it meets the acceptance criteria is biased by everything you did on the way. Once all three checks have passed, a fresh sub-agent, the verifier, gathers the evidence for the criteria. You still run the three checks yourself. Only the verdict on the criteria moves to the verifier.
+
+Commit your work first, so that the branch holds everything the verifier is to look at. Then start the verifier with the Agent tool, as a new agent that starts with a fresh context and does not inherit this conversation.
+
+The brief you give it contains only:
+
+- The task: its title, description and acceptance criteria, and its `tests` field when it has one.
+- The path of the design file, when the task has a `design`.
+- The branch name.
+- The hash of the test commit, when there is one.
+- The verifier's rules and the verdict format, both given below.
+
+The brief must not contain your reasoning, a summary of what you changed, the results of your checks or which criteria you believe are met. Do not tell the verifier where to look or what it will find. Anything of yours in the brief anchors the verifier on your view, which is what the fresh context is there to avoid.
+
+The verifier is read-only:
+
+- It reads the diff of the branch against the default branch and the files themselves, and it runs the tests itself. It does not rely on a result someone else reports.
+- It changes no file, makes no commit and opens no pull request.
+
+For each acceptance criterion, in the task's order, it returns one verdict with its evidence:
+
+| Verdict | Meaning |
+|---|---|
+| `met` | The evidence shows that the criterion holds. |
+| `not met` | The evidence shows that the criterion does not hold. |
+| `could not verify` | The verifier found no evidence either way, and says what stopped it. |
+
+The evidence is the name of the test and its result in the verifier's own run, or the file and line the verifier read. A criterion that a unit test cannot check, such as a change to a markdown file, is verified by reading the finished file.
+
+Then act on the verdicts:
+
+- When every criterion is `met`, go on to step 5.
+- When any criterion is `not met` or `could not verify`, fix the code in a new commit, with the files staged by name. The freeze of step 3 still applies: do not change a file of the test commit. Run the three checks again, then start a new sub-agent with the same brief. Do not continue the earlier one and do not tell the new one what the earlier one found, because a verifier that knows the first verdicts re-checks only what was flagged. The new verifier gives a verdict on every criterion again.
+- Do this for at most two fix rounds, which makes at most three verifier runs. When a verdict leaves you nothing to fix in the code, do not make a change for its own sake: skip the remaining rounds.
+- When a criterion is still `not met` or `could not verify` after that, open the pull request as a draft, as described under "When a check still fails". `could not verify` counts like `not met` here, so that the engineer looks at it.
+
+Copy the verdicts and the evidence of the last verifier run into the pull request body unchanged. Do not change a verdict, reword the evidence or leave a criterion out. When you disagree with a verdict, say so under Notes. The verdict stays as the verifier gave it.
+
+When the session cannot start a sub-agent, verify the criteria yourself: give each one a verdict and its evidence in the same format, from a passing test of step 2 or from reading the finished file. Say in the pull request body that the verification was not independent, on the "Verified by" line of the template in step 5.
+
+The verifier starts only after all three checks have passed. When a check still fails and the pull request becomes a draft for that reason, do not start it: the "Verified by" line says that the criteria were not verified because a check failed, and every criterion stays unchecked.
 
 ### When a check still fails
 
@@ -137,9 +181,11 @@ The draft is for a failure you could not fix, not a way to skip fixing one.
 
 A test from the test commit that you believe is wrong is handled the same way. Leave the test unchanged and failing, and name it in the "Failing checks" section with the reason you believe it is wrong.
 
+So is an acceptance criterion that the verifier still gives `not met` or `could not verify` after two fix rounds. Its box stays unchecked in the "Acceptance criteria" section, and the "Failing checks" section names the criterion, quotes the verifier's verdict and evidence unchanged, and says what you tried and what you think the cause is. Say in your final message that the pull request is a draft and which criterion is not met.
+
 ## 5. Create a pull request
 
-Push the branch, with the test commit and the code commit together, and open a pull request against the default branch with `gh pr create`. When a check from step 4 still fails, use `gh pr create --draft`.
+Push the branch, with the test commit and the code commit together, and open a pull request against the default branch with `gh pr create`. When a check from step 4 still fails, or the verifier still finds a criterion not met after two fix rounds, use `gh pr create --draft`.
 
 - In every commit, stage the files you changed by name, so that `tasks.json` stays out of the commit. Never stage or commit a file under `designs/` either. Write commit messages that say what changed and why, in the style of the repository's history.
 - Use the task's title as the pull request title, with the task id in front when there is one: `T3: Add rate limiting to the login endpoint`.
@@ -148,7 +194,7 @@ Push the branch, with the test commit and the code commit together, and open a p
 ```markdown
 ## Failing checks
 
-<Leave this section out when every check passed or is not configured. Otherwise, for each failing check: its name, the summary lines of the failing output, what you tried and what you think the cause is. When a test from the test commit fails because you believe the test is wrong, name the test and say why.>
+<Leave this section out when every check passed or is not configured and every acceptance criterion is met. Otherwise, for each failing check: its name, the summary lines of the failing output, what you tried and what you think the cause is. When a test from the test commit fails because you believe the test is wrong, name the test and say why. For each criterion that is still not met or could not be verified: the criterion, the verifier's verdict and evidence unchanged, what you tried and what you think the cause is.>
 
 ## Task
 
@@ -162,10 +208,12 @@ T3: Add rate limiting to the login endpoint
 
 ## Acceptance criteria
 
+Verified by: an independent sub-agent
+
 - [x] A sixth login attempt for the same account within one minute returns 429
-      (`login.test.ts`: "rejects the sixth attempt within a minute")
-- [x] The attempt count resets one minute after the first attempt
-      (`login.test.ts`: "allows attempts again after the window")
+      met: `login.test.ts`: "rejects the sixth attempt within a minute", passed in the verifier's run
+- [x] The README says how to change the limit
+      met: `README.md` line 42 names the `LOGIN_RATE_LIMIT` setting
 
 ## Tests
 
@@ -197,7 +245,13 @@ The test files are unchanged since the test commit. To check: `git diff <test co
 <Anything outside the task that you noticed and left alone, a test setup you added, or a new test that passed before the code because its criterion already held. Leave this section out when there is nothing to say.>
 ```
 
-Every acceptance criterion from the task appears in the list, each with the test or other check that verifies it.
+Every acceptance criterion from the task appears in the list, each with the verifier's verdict and evidence, copied unchanged. A criterion that is `met` has a checked box. One that is `not met` or `could not verify` has an unchecked box.
+
+The "Verified by" line says who gave the verdicts. It is one of:
+
+- `an independent sub-agent`, when the verifier of step 4 gave them.
+- `the builder. The verification was not independent, because this session could not start a sub-agent.`, when you gave them yourself.
+- `nobody. The acceptance criteria were not verified, because a local check failed.`, when the pull request is a draft for a failing check.
 
 Under Tests, list every test you added, including each one from the task's `tests.adds`, and every test you retired. Write "None" under a heading that has nothing to list.
 
@@ -207,4 +261,4 @@ Once the pull request is open, as a draft or not, set the task's status to `in_r
 
 If you stop before opening a pull request, leave the status at `in_progress` and tell the engineer, so that they can decide whether to continue the task or reset it.
 
-Finish by giving the engineer the pull request URL and one line on the result of the three checks. When the pull request is a draft, say so and name the check that failed.
+Finish by giving the engineer the pull request URL, one line on the result of the three checks and one line on the verification of the acceptance criteria: who verified them and how many are met. When the pull request is a draft, say so and name the check that failed or the criterion that is not met.
