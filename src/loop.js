@@ -1,11 +1,11 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from "node:fs/promises";
 
-const statusOf = (task) => task.status ?? 'todo';
+const statusOf = (task) => task.status ?? "todo";
 
 const unmetDependencies = (task, tasks) =>
-  (task.dependencies ?? []).filter(
-    (id) => statusOf(tasks.find((t) => t.id === id) ?? {}) !== 'done',
-  );
+	(task.dependencies ?? []).filter(
+		(id) => statusOf(tasks.find((t) => t.id === id) ?? {}) !== "done",
+	);
 
 // Only a person can do a task marked `human: true`. The loop never starts
 // one or changes its status, but other tasks can still depend on it.
@@ -16,67 +16,74 @@ const isHuman = (task) => task.human === true;
  * for a person are never picked.
  */
 export function nextTask(tasks) {
-  return (
-    tasks.find(
-      (task) =>
-        !isHuman(task) &&
-        statusOf(task) === 'todo' &&
-        unmetDependencies(task, tasks).length === 0,
-    ) ?? null
-  );
+	return (
+		tasks.find(
+			(task) =>
+				!isHuman(task) &&
+				statusOf(task) === "todo" &&
+				unmetDependencies(task, tasks).length === 0,
+		) ?? null
+	);
 }
 
 /** What to log when no task can be picked: who or what the loop waits on. */
 function waitingNoteFor(tasks) {
-  const todo = tasks.filter((task) => statusOf(task) === 'todo');
-  const forPerson = todo
-    .filter((task) => isHuman(task) && unmetDependencies(task, tasks).length === 0)
-    .map((task) => `${task.id} "${task.title}"`);
-  const blocked = todo
-    .filter((task) => unmetDependencies(task, tasks).length > 0)
-    .map((task) => `${task.id} (waiting on ${unmetDependencies(task, tasks).join(', ')})`);
+	const todo = tasks.filter((task) => statusOf(task) === "todo");
+	const forPerson = todo
+		.filter(
+			(task) => isHuman(task) && unmetDependencies(task, tasks).length === 0,
+		)
+		.map((task) => `${task.id} "${task.title}"`);
+	const blocked = todo
+		.filter((task) => unmetDependencies(task, tasks).length > 0)
+		.map(
+			(task) =>
+				`${task.id} (waiting on ${unmetDependencies(task, tasks).join(", ")})`,
+		);
 
-  if (forPerson.length === 0 && blocked.length === 0) {
-    return 'No tasks to run. Waiting for new ones.';
-  }
-  const parts = [];
-  if (forPerson.length > 0) {
-    parts.push(
-      `Waiting for a person to do ${forPerson.join(', ')}. ` +
-        `Set ${forPerson.length > 1 ? 'each status' : 'its status'} to done in tasks.json ` +
-        `when it is finished.`,
-    );
-  }
-  if (blocked.length > 0) {
-    parts.push(`No task can run until these are unblocked: ${blocked.join(', ')}. Waiting.`);
-  }
-  return parts.join(' ');
+	if (forPerson.length === 0 && blocked.length === 0) {
+		return "No tasks to run. Waiting for new ones.";
+	}
+	const parts = [];
+	if (forPerson.length > 0) {
+		parts.push(
+			`Waiting for a person to do ${forPerson.join(", ")}. ` +
+				`Set ${forPerson.length > 1 ? "each status" : "its status"} to done in tasks.json ` +
+				`when it is finished.`,
+		);
+	}
+	if (blocked.length > 0) {
+		parts.push(
+			`No task can run until these are unblocked: ${blocked.join(", ")}. Waiting.`,
+		);
+	}
+	return parts.join(" ");
 }
 
 /** A missing file is an empty task list: no plan has been approved yet. */
 async function readTasks(tasksPath) {
-  let content;
-  try {
-    content = await readFile(tasksPath, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-  const tasks = JSON.parse(content);
-  if (!Array.isArray(tasks)) {
-    throw new Error(`${tasksPath} must contain a JSON array of tasks`);
-  }
-  return tasks;
+	let content;
+	try {
+		content = await readFile(tasksPath, "utf8");
+	} catch (error) {
+		if (error.code === "ENOENT") return [];
+		throw error;
+	}
+	const tasks = JSON.parse(content);
+	if (!Array.isArray(tasks)) {
+		throw new Error(`${tasksPath} must contain a JSON array of tasks`);
+	}
+	return tasks;
 }
 
 // The Claude Code process edits tasks.json too, so every update re-reads the
 // file and changes one field, and never writes back a copy held in memory.
 async function setStatus(tasksPath, id, status) {
-  const tasks = await readTasks(tasksPath);
-  tasks.find((task) => task.id === id).status = status;
-  const tmpPath = `${tasksPath}.tmp`;
-  await writeFile(tmpPath, `${JSON.stringify(tasks, null, 2)}\n`);
-  await rename(tmpPath, tasksPath);
+	const tasks = await readTasks(tasksPath);
+	tasks.find((task) => task.id === id).status = status;
+	const tmpPath = `${tasksPath}.tmp`;
+	await writeFile(tmpPath, `${JSON.stringify(tasks, null, 2)}\n`);
+	await rename(tmpPath, tasksPath);
 }
 
 /**
@@ -100,83 +107,91 @@ async function setStatus(tasksPath, id, status) {
  * @returns {Promise<{ok: true, completed: string[]} | {ok: false, completed: string[], reason: string}>}
  */
 export async function runLoop({
-  tasksPath,
-  runDevTask,
-  getPrState,
-  sleep,
-  pollMs = 60_000,
-  idleMs = 60_000,
-  signal,
-  log = console.log,
+	tasksPath,
+	runDevTask,
+	getPrState,
+	sleep,
+	pollMs = 60_000,
+	idleMs = 60_000,
+	signal,
+	log = console.log,
 }) {
-  const completed = [];
-  const stop = (reason) => ({ ok: false, completed, reason });
-  const aborted = { ok: true, completed };
-  // What was logged when the loop started waiting, so that later checks stay
-  // quiet until there is something new to say.
-  let waitingNote = null;
+	const completed = [];
+	const stop = (reason) => ({ ok: false, completed, reason });
+	const aborted = { ok: true, completed };
+	// What was logged when the loop started waiting, so that later checks stay
+	// quiet until there is something new to say.
+	let waitingNote = null;
 
-  while (true) {
-    if (signal?.aborted) return aborted;
-    const tasks = await readTasks(tasksPath);
-    // A person moves their own task through its statuses by hand, so those
-    // say nothing about an earlier run or a pull request to wait on.
-    const own = tasks.filter((task) => !isHuman(task));
+	while (true) {
+		if (signal?.aborted) return aborted;
+		const tasks = await readTasks(tasksPath);
+		// A person moves their own task through its statuses by hand, so those
+		// say nothing about an earlier run or a pull request to wait on.
+		const own = tasks.filter((task) => !isHuman(task));
 
-    const inProgress = own.find((task) => statusOf(task) === 'in_progress');
-    if (inProgress) {
-      return stop(
-        `${inProgress.id} is in_progress from an earlier run. ` +
-          `Set it to todo to run it again, or to in_review with its pr if a pull request is open.`,
-      );
-    }
+		const inProgress = own.find((task) => statusOf(task) === "in_progress");
+		if (inProgress) {
+			return stop(
+				`${inProgress.id} is in_progress from an earlier run. ` +
+					`Set it to todo to run it again, or to in_review with its pr if a pull request is open.`,
+			);
+		}
 
-    const inReview = own.find((task) => statusOf(task) === 'in_review');
-    if (inReview) {
-      if (!inReview.pr) {
-        return stop(`${inReview.id} is in_review but has no pull request recorded in pr.`);
-      }
-      log(`${inReview.id}: waiting for ${inReview.pr} to merge`);
-      let state = await getPrState(inReview.pr);
-      while (state === 'OPEN') {
-        await sleep(pollMs);
-        if (signal?.aborted) return aborted;
-        state = await getPrState(inReview.pr);
-      }
-      if (state !== 'MERGED') {
-        return stop(`${inReview.id}: ${inReview.pr} was closed without merging.`);
-      }
-      await setStatus(tasksPath, inReview.id, 'done');
-      completed.push(inReview.id);
-      log(`${inReview.id}: done`);
-      continue;
-    }
+		const inReview = own.find((task) => statusOf(task) === "in_review");
+		if (inReview) {
+			if (!inReview.pr) {
+				return stop(
+					`${inReview.id} is in_review but has no pull request recorded in pr.`,
+				);
+			}
+			log(`${inReview.id}: waiting for ${inReview.pr} to merge`);
+			let state = await getPrState(inReview.pr);
+			while (state === "OPEN") {
+				await sleep(pollMs);
+				if (signal?.aborted) return aborted;
+				state = await getPrState(inReview.pr);
+			}
+			if (state !== "MERGED") {
+				return stop(
+					`${inReview.id}: ${inReview.pr} was closed without merging.`,
+				);
+			}
+			await setStatus(tasksPath, inReview.id, "done");
+			completed.push(inReview.id);
+			log(`${inReview.id}: done`);
+			continue;
+		}
 
-    const task = nextTask(tasks);
-    if (!task) {
-      const note = waitingNoteFor(tasks);
-      if (note !== waitingNote) {
-        log(note);
-        waitingNote = note;
-      }
-      await sleep(idleMs);
-      continue;
-    }
+		const task = nextTask(tasks);
+		if (!task) {
+			const note = waitingNoteFor(tasks);
+			if (note !== waitingNote) {
+				log(note);
+				waitingNote = note;
+			}
+			await sleep(idleMs);
+			continue;
+		}
 
-    waitingNote = null;
-    log(`${task.id}: starting "${task.title}"`);
-    await setStatus(tasksPath, task.id, 'in_progress');
-    const exitCode = await runDevTask(task);
-    if (exitCode !== 0) {
-      return stop(`${task.id}: the dev-task process exited with code ${exitCode}.`);
-    }
+		waitingNote = null;
+		log(`${task.id}: starting "${task.title}"`);
+		await setStatus(tasksPath, task.id, "in_progress");
+		const exitCode = await runDevTask(task);
+		if (exitCode !== 0) {
+			return stop(
+				`${task.id}: the dev-task process exited with code ${exitCode}.`,
+			);
+		}
 
-    const after = (await readTasks(tasksPath)).find((t) => t.id === task.id);
-    if (!after?.pr) {
-      return stop(`${task.id}: the dev-task process finished without recording a pull request.`);
-    }
-    if (statusOf(after) !== 'in_review') {
-      await setStatus(tasksPath, task.id, 'in_review');
-    }
-  }
+		const after = (await readTasks(tasksPath)).find((t) => t.id === task.id);
+		if (!after?.pr) {
+			return stop(
+				`${task.id}: the dev-task process finished without recording a pull request.`,
+			);
+		}
+		if (statusOf(after) !== "in_review") {
+			await setStatus(tasksPath, task.id, "in_review");
+		}
+	}
 }
