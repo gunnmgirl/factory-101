@@ -9,7 +9,7 @@
 	"scripts": {
 		"loop": "node src/cli.js",
 		"test": "node --test",
-		"lint": "biome lint",
+		"lint": "biome lint --error-on-warnings",
 		"format": "biome format --write",
 		"format:check": "biome format"
 	},
