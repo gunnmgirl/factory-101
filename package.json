@@ -1,13 +1,19 @@
 {
-  "name": "factory-101",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "engines": {
-    "node": ">=22"
-  },
-  "scripts": {
-    "loop": "node src/cli.js",
-    "test": "node --test"
-  }
+	"name": "factory-101",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=22"
+	},
+	"scripts": {
+		"loop": "node src/cli.js",
+		"test": "node --test",
+		"lint": "biome lint",
+		"format": "biome format --write",
+		"format:check": "biome format"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.12"
+	}
 }
