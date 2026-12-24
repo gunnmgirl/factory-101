@@ -1,4 +1,4 @@
-import { parseArgs } from 'node:util';
+import { parseArgs } from "node:util";
 
 export const USAGE = `Usage: node src/cli.js [options] [-- <extra claude arguments>]
 
@@ -22,33 +22,35 @@ Options:
  *   pollMs: number, idleMs: number, permissionMode: string, extraArgs: string[]}}}
  */
 export function parseOptions(args) {
-  const { values, positionals } = parseArgs({
-    args,
-    options: {
-      tasks: { type: 'string', default: 'tasks.json' },
-      'poll-seconds': { type: 'string', default: '60' },
-      'idle-seconds': { type: 'string', default: '60' },
-      'permission-mode': { type: 'string', default: 'auto' },
-      help: { type: 'boolean', short: 'h' },
-    },
-    allowPositionals: true,
-  });
+	const { values, positionals } = parseArgs({
+		args,
+		options: {
+			tasks: { type: "string", default: "tasks.json" },
+			"poll-seconds": { type: "string", default: "60" },
+			"idle-seconds": { type: "string", default: "60" },
+			"permission-mode": { type: "string", default: "auto" },
+			help: { type: "boolean", short: "h" },
+		},
+		allowPositionals: true,
+	});
 
-  if (values.help) return { help: true };
+	if (values.help) return { help: true };
 
-  for (const name of ['poll-seconds', 'idle-seconds']) {
-    if (!(Number(values[name]) > 0)) {
-      return { error: `--${name} must be a positive number, got "${values[name]}"` };
-    }
-  }
+	for (const name of ["poll-seconds", "idle-seconds"]) {
+		if (!(Number(values[name]) > 0)) {
+			return {
+				error: `--${name} must be a positive number, got "${values[name]}"`,
+			};
+		}
+	}
 
-  return {
-    options: {
-      tasks: values.tasks,
-      pollMs: Number(values['poll-seconds']) * 1000,
-      idleMs: Number(values['idle-seconds']) * 1000,
-      permissionMode: values['permission-mode'],
-      extraArgs: positionals,
-    },
-  };
+	return {
+		options: {
+			tasks: values.tasks,
+			pollMs: Number(values["poll-seconds"]) * 1000,
+			idleMs: Number(values["idle-seconds"]) * 1000,
+			permissionMode: values["permission-mode"],
+			extraArgs: positionals,
+		},
+	};
 }
