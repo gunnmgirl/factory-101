@@ -15,11 +15,22 @@ Options:
   -h, --help                show this help`;
 
 /**
- * Reads the command line arguments.
+ * @typedef {object} Options
+ * @property {string} tasks
+ * @property {number} pollMs
+ * @property {number} idleMs
+ * @property {string} permissionMode
+ * @property {string[]} extraArgs
+ */
+
+/**
+ * Reads the command line arguments. Exactly one of `help`, `error` and
+ * `options` is set in the result.
  *
  * @param {string[]} args the arguments after the script name
- * @returns {{help: true} | {error: string} | {options: {tasks: string,
- *   pollMs: number, idleMs: number, permissionMode: string, extraArgs: string[]}}}
+ * @returns {{help: true, error?: undefined, options?: undefined} |
+ *   {help?: undefined, error: string, options?: undefined} |
+ *   {help?: undefined, error?: undefined, options: Options}}
  */
 export function parseOptions(args) {
 	const { values, positionals } = parseArgs({
@@ -36,7 +47,7 @@ export function parseOptions(args) {
 
 	if (values.help) return { help: true };
 
-	for (const name of ["poll-seconds", "idle-seconds"]) {
+	for (const name of /** @type {const} */ (["poll-seconds", "idle-seconds"])) {
 		if (!(Number(values[name]) > 0)) {
 			return {
 				error: `--${name} must be a positive number, got "${values[name]}"`,

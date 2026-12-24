@@ -11,9 +11,12 @@
 		"test": "node --test",
 		"lint": "biome lint --error-on-warnings",
 		"format": "biome format --write",
-		"format:check": "biome format"
+		"format:check": "biome format",
+		"typecheck": "tsc -p tsconfig.json"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.12"
+		"@biomejs/biome": "2.6.12",
+		"@types/node": "22.20.8",
+		"typescript": "7.1.2"
 	}
 }
