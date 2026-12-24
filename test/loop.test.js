@@ -11,6 +11,12 @@ import { buildClaudeArgs, buildPrompt } from "../src/claude.js";
 import { nextTask, runLoop } from "../src/loop.js";
 import { parseOptions } from "../src/options.js";
 
+/** @import { Task } from "../src/loop.js" */
+
+/**
+ * @param {string} id
+ * @param {Partial<Task>} [overrides]
+ */
 const task = (id, overrides = {}) => ({
 	id,
 	title: `Task ${id}`,
@@ -21,17 +27,18 @@ const task = (id, overrides = {}) => ({
 	...overrides,
 });
 
+/** @param {string} id */
 const prUrl = (id) => `https://github.com/acme/app/pull/${id.slice(1)}`;
 
 describe("nextTask", () => {
 	it("picks the first todo task in file order", () => {
 		const tasks = [task("T1", { status: "done" }), task("T2"), task("T3")];
-		assert.equal(nextTask(tasks).id, "T2");
+		assert.equal(nextTask(tasks)?.id, "T2");
 	});
 
 	it("treats a task without a status as todo", () => {
 		const tasks = [task("T1", { status: undefined })];
-		assert.equal(nextTask(tasks).id, "T1");
+		assert.equal(nextTask(tasks)?.id, "T1");
 	});
 
 	it("skips a task whose dependency is not done", () => {
@@ -40,7 +47,7 @@ describe("nextTask", () => {
 			task("T2", { status: "in_review" }),
 			task("T3"),
 		];
-		assert.equal(nextTask(tasks).id, "T3");
+		assert.equal(nextTask(tasks)?.id, "T3");
 	});
 
 	it("picks a task once all its dependencies are done", () => {
@@ -49,7 +56,7 @@ describe("nextTask", () => {
 			task("T2", { status: "done" }),
 			task("T3", { dependencies: ["T1", "T2"] }),
 		];
-		assert.equal(nextTask(tasks).id, "T3");
+		assert.equal(nextTask(tasks)?.id, "T3");
 	});
 
 	it("skips a task that depends on an id that is not in the file", () => {
@@ -70,7 +77,7 @@ describe("nextTask", () => {
 			task("T2", { human: true }),
 			task("T3", { dependencies: ["T1"] }),
 		];
-		assert.equal(nextTask(tasks).id, "T3");
+		assert.equal(nextTask(tasks)?.id, "T3");
 	});
 
 	it("does not pick a task that depends on a todo task for a person", () => {
@@ -86,11 +93,11 @@ describe("nextTask", () => {
 			task("T1", { human: true, status: "done" }),
 			task("T2", { dependencies: ["T1"] }),
 		];
-		assert.equal(nextTask(tasks).id, "T2");
+		assert.equal(nextTask(tasks)?.id, "T2");
 	});
 
 	it("picks a task whose human field is false", () => {
-		assert.equal(nextTask([task("T1", { human: false })]).id, "T1");
+		assert.equal(nextTask([task("T1", { human: false })])?.id, "T1");
 	});
 });
 
@@ -98,28 +105,40 @@ describe("runLoop", () => {
 	const POLL = 1000;
 	const IDLE = 30_000;
 
+	/** @typedef {() => void} StopRun */
+	/** @typedef {(check: number, stopRun: StopRun) => void | Promise<void>} OnIdle */
+
+	/** @type {string} */
 	let tasksPath;
+	/** @type {string[]} */
 	let events;
+	/** @type {number[]} */
 	let waits;
+	/** @type {string[]} */
 	let logs;
 
+	/** @returns {Promise<Task[]>} */
 	const read = async () => JSON.parse(await readFile(tasksPath, "utf8"));
+	/** @param {Task[]} tasks */
 	const write = (tasks) => writeFile(tasksPath, JSON.stringify(tasks, null, 2));
 	const statuses = async () =>
 		Object.fromEntries((await read()).map((t) => [t.id, t.status]));
 
 	// Stands in for the Claude Code process: opens a "pull request" the way the
 	// dev-task skill does, by recording it in tasks.json.
+	/** @param {Task} t */
 	const opensPr = async (t) => {
 		events.push(`run ${t.id}`);
 		const tasks = await read();
 		const mine = tasks.find((x) => x.id === t.id);
+		assert.ok(mine);
 		mine.status = "in_review";
 		mine.pr = prUrl(t.id);
 		await write(tasks);
 		return 0;
 	};
 
+	/** @param {string} url */
 	const merged = async (url) => {
 		events.push(`check ${url}`);
 		return "MERGED";
@@ -128,6 +147,7 @@ describe("runLoop", () => {
 	// The loop never returns on its own, so every run is ended through its
 	// signal. `onIdle` is called each time the loop waits for new tasks, with
 	// the number of waits so far, and by default ends the run on the first one.
+	/** @param {Partial<Parameters<typeof runLoop>[0]> & { onIdle?: OnIdle }} [options] */
 	const run = ({ onIdle, ...overrides } = {}) => {
 		const controller = new AbortController();
 		const stopRun = () => controller.abort();
@@ -156,6 +176,10 @@ describe("runLoop", () => {
 		});
 	};
 
+	/**
+	 * @param {number} last
+	 * @returns {OnIdle}
+	 */
 	const stopOnCheck = (last) => (check, stopRun) => {
 		if (check === last) stopRun();
 	};
@@ -203,7 +227,7 @@ describe("runLoop", () => {
 
 		await run({
 			getPrState: async (url) => {
-				const state = states.shift();
+				const state = states.shift() ?? "";
 				events.push(`${url} ${state}`);
 				return state;
 			},
@@ -225,7 +249,7 @@ describe("runLoop", () => {
 		await write([task("T1")]);
 		const states = ["OPEN", "MERGED"];
 
-		await run({ pollMs: 5000, getPrState: async () => states.shift() });
+		await run({ pollMs: 5000, getPrState: async () => states.shift() ?? "" });
 
 		assert.deepEqual(waits, [5000, IDLE]);
 	});
@@ -657,6 +681,7 @@ describe("claude command", () => {
 
 describe("command line options", () => {
 	const cliPath = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+	/** @param {...string} args */
 	const cli = (...args) =>
 		promisify(execFile)(process.execPath, [cliPath, ...args]).then(
 			({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
@@ -666,22 +691,22 @@ describe("command line options", () => {
 	it("waits 60 seconds between checks, for pull requests and for new tasks, by default", () => {
 		const { options } = parseOptions([]);
 
-		assert.equal(options.pollMs, 60_000);
-		assert.equal(options.idleMs, 60_000);
+		assert.equal(options?.pollMs, 60_000);
+		assert.equal(options?.idleMs, 60_000);
 	});
 
 	it("turns --idle-seconds into the wait between checks for new tasks", () => {
 		const { options } = parseOptions(["--idle-seconds", "5"]);
 
-		assert.equal(options.idleMs, 5000);
-		assert.equal(options.pollMs, 60_000);
+		assert.equal(options?.idleMs, 5000);
+		assert.equal(options?.pollMs, 60_000);
 	});
 
 	it("turns --poll-seconds into the wait between pull request checks", () => {
 		const { options } = parseOptions(["--poll-seconds", "5"]);
 
-		assert.equal(options.pollMs, 5000);
-		assert.equal(options.idleMs, 60_000);
+		assert.equal(options?.pollMs, 5000);
+		assert.equal(options?.idleMs, 60_000);
 	});
 
 	it("keeps the tasks file, the permission mode and the extra claude arguments", () => {
@@ -695,23 +720,23 @@ describe("command line options", () => {
 			"sonnet",
 		]);
 
-		assert.equal(options.tasks, "work/tasks.json");
-		assert.equal(options.permissionMode, "plan");
-		assert.deepEqual(options.extraArgs, ["--model", "sonnet"]);
+		assert.equal(options?.tasks, "work/tasks.json");
+		assert.equal(options?.permissionMode, "plan");
+		assert.deepEqual(options?.extraArgs, ["--model", "sonnet"]);
 	});
 
 	for (const value of ["0", "-5", "soon", ""]) {
 		it(`rejects --idle-seconds "${value}"`, () => {
 			const { error } = parseOptions([`--idle-seconds=${value}`]);
 
-			assert.match(error, /--idle-seconds must be a positive number/);
+			assert.match(error ?? "", /--idle-seconds must be a positive number/);
 		});
 	}
 
 	it("rejects --poll-seconds that is not a positive number", () => {
 		const { error } = parseOptions(["--poll-seconds", "0"]);
 
-		assert.match(error, /--poll-seconds must be a positive number/);
+		assert.match(error ?? "", /--poll-seconds must be a positive number/);
 	});
 
 	it("prints an error and exits with code 2 for a bad --idle-seconds", async () => {

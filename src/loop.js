@@ -1,7 +1,34 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 
+/**
+ * One entry of tasks.json, as far as the loop reads it. The other fields are
+ * written by factory-plan and the dev-task process and are passed through.
+ *
+ * @typedef {object} Task
+ * @property {string} id
+ * @property {string} [title]
+ * @property {string} [description]
+ * @property {string[]} [acceptance_criteria]
+ * @property {string[]} [dependencies]
+ * @property {string} [status] todo, in_progress, in_review or done
+ * @property {string} [pr] URL of the task's pull request
+ * @property {boolean} [human] true when only a person can do the task
+ * @property {string} [design] path of the plan's design file
+ * @property {{adds?: string[], retires?: string[]}} [tests]
+ */
+
+/**
+ * @typedef {{ok: true, completed: string[]} |
+ *   {ok: false, completed: string[], reason: string}} LoopResult
+ */
+
+/** @param {{status?: string}} task */
 const statusOf = (task) => task.status ?? "todo";
 
+/**
+ * @param {Task} task
+ * @param {Task[]} tasks
+ */
 const unmetDependencies = (task, tasks) =>
 	(task.dependencies ?? []).filter(
 		(id) => statusOf(tasks.find((t) => t.id === id) ?? {}) !== "done",
@@ -9,11 +36,15 @@ const unmetDependencies = (task, tasks) =>
 
 // Only a person can do a task marked `human: true`. The loop never starts
 // one or changes its status, but other tasks can still depend on it.
+/** @param {Task} task */
 const isHuman = (task) => task.human === true;
 
 /**
  * The first todo task, in file order, whose dependencies are all done. Tasks
  * for a person are never picked.
+ *
+ * @param {Task[]} tasks
+ * @returns {Task | null}
  */
 export function nextTask(tasks) {
 	return (
@@ -26,7 +57,11 @@ export function nextTask(tasks) {
 	);
 }
 
-/** What to log when no task can be picked: who or what the loop waits on. */
+/**
+ * What to log when no task can be picked: who or what the loop waits on.
+ *
+ * @param {Task[]} tasks
+ */
 function waitingNoteFor(tasks) {
 	const todo = tasks.filter((task) => statusOf(task) === "todo");
 	const forPerson = todo
@@ -60,13 +95,20 @@ function waitingNoteFor(tasks) {
 	return parts.join(" ");
 }
 
-/** A missing file is an empty task list: no plan has been approved yet. */
+/**
+ * A missing file is an empty task list: no plan has been approved yet.
+ *
+ * @param {string} tasksPath
+ * @returns {Promise<Task[]>}
+ */
 async function readTasks(tasksPath) {
 	let content;
 	try {
 		content = await readFile(tasksPath, "utf8");
 	} catch (error) {
-		if (error.code === "ENOENT") return [];
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+			return [];
+		}
 		throw error;
 	}
 	const tasks = JSON.parse(content);
@@ -78,9 +120,16 @@ async function readTasks(tasksPath) {
 
 // The Claude Code process edits tasks.json too, so every update re-reads the
 // file and changes one field, and never writes back a copy held in memory.
+/**
+ * @param {string} tasksPath
+ * @param {string} id
+ * @param {string} status
+ */
 async function setStatus(tasksPath, id, status) {
 	const tasks = await readTasks(tasksPath);
-	tasks.find((task) => task.id === id).status = status;
+	const task = tasks.find((task) => task.id === id);
+	if (!task) throw new Error(`${id} is no longer in ${tasksPath}`);
+	task.status = status;
 	const tmpPath = `${tasksPath}.tmp`;
 	await writeFile(tmpPath, `${JSON.stringify(tasks, null, 2)}\n`);
 	await rename(tmpPath, tasksPath);
@@ -95,7 +144,7 @@ async function setStatus(tasksPath, id, status) {
  *
  * @param {object} options
  * @param {string} options.tasksPath
- * @param {(task: object) => Promise<number>} options.runDevTask runs the
+ * @param {(task: Task) => Promise<number>} options.runDevTask runs the
  *   dev-task process for a task and resolves with its exit code
  * @param {(prUrl: string) => Promise<string>} options.getPrState resolves
  *   with OPEN, MERGED or CLOSED
@@ -104,7 +153,7 @@ async function setStatus(tasksPath, id, status) {
  * @param {number} [options.idleMs] wait between checks for new tasks
  * @param {AbortSignal} [options.signal] ends the run when aborted
  * @param {(message: string) => void} [options.log]
- * @returns {Promise<{ok: true, completed: string[]} | {ok: false, completed: string[], reason: string}>}
+ * @returns {Promise<LoopResult>}
  */
 export async function runLoop({
 	tasksPath,
@@ -116,8 +165,11 @@ export async function runLoop({
 	signal,
 	log = console.log,
 }) {
+	/** @type {string[]} */
 	const completed = [];
+	/** @type {(reason: string) => LoopResult} */
 	const stop = (reason) => ({ ok: false, completed, reason });
+	/** @type {LoopResult} */
 	const aborted = { ok: true, completed };
 	// What was logged when the loop started waiting, so that later checks stay
 	// quiet until there is something new to say.

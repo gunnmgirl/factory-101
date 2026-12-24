@@ -14,7 +14,7 @@ if (help) {
 	process.exit(0);
 }
 
-if (error) {
+if (error !== undefined) {
 	console.error(error);
 	process.exit(2);
 }
@@ -50,6 +50,8 @@ try {
 		process.exitCode = 1;
 	}
 } catch (error) {
-	console.error(`Stopped: ${error.message}`);
+	console.error(
+		`Stopped: ${error instanceof Error ? error.message : String(error)}`,
+	);
 	process.exitCode = 1;
 }
